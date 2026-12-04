@@ -86,6 +86,9 @@ const RIDE_FULL_TURN: f32 = 1.0;
 /// The fade while getting on or off a mount is held this long after (seconds).
 const RIDE_FADE_AFTER: f64 = 0.35;
 
+/// How big a pouch's mark is against its reach.
+const RELOAD_MARK_SHARE: f32 = 0.35;
+
 pub struct Session {
     pub gpu: Gpu,
     pub link: Link,
@@ -2299,11 +2302,13 @@ impl Session {
         for (at, radius, picked) in self.rig.pocket_marks() {
             layers.bubbles.push(Bubble { at, radius, color: Vec3::new(0.25, 0.75, 1.0) * if picked { 0.9 } else { 0.22 } });
         }
-        // While a gun waits for a magazine, the pouches for the hand that fetches one: faint, bright
-        // once the hand is in one (it ticks there too), in amber, apart from the slots' blue.
+        // While a gun waits for a magazine, the pouches for the hand that fetches one: a small mark at
+        // each one's middle (its whole reach, drawn, filled the view looking down: run win-chasm-fixes
+        // of 2026-12-04, 09:31), faint, bright once the hand is in one (it ticks there too), in amber,
+        // apart from the slots' blue.
         if !framework {
             for (at, radius, inside) in self.rig.reload_marks() {
-                layers.bubbles.push(Bubble { at, radius, color: Vec3::new(1.0, 0.7, 0.2) * if inside { 0.9 } else { 0.3 } });
+                layers.bubbles.push(Bubble { at, radius: radius * RELOAD_MARK_SHARE, color: Vec3::new(1.0, 0.7, 0.2) * if inside { 0.8 } else { 0.35 } });
             }
         }
 
