@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIKeyedMutex, IDXGIResource, IDXGIResource1};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::core::{HSTRING, Interface};
 
 use crate::Gpu;
@@ -29,6 +30,16 @@ unsafe fn open_through_helper(gpu: &Gpu, name: &str, access: u32) -> Result<ID3D
         let opened = gpu.device1.OpenSharedResource1::<ID3D11Texture2D>(handle);
         let _ = CloseHandle(handle);
         opened.context("the unnamed handle on the game's device")
+    }
+}
+
+/// Whether this process runs under Wine: its ntdll exports `wine_get_version`.
+fn under_wine() -> bool {
+    unsafe {
+        GetModuleHandleW(windows::core::w!("ntdll.dll"))
+            .ok()
+            .and_then(|ntdll| GetProcAddress(ntdll, windows::core::s!("wine_get_version")))
+            .is_some()
     }
 }
 
@@ -80,6 +91,11 @@ impl Texture {
     pub fn new_shared(gpu: &Gpu, desc: &TexDesc, name: &str, sa: Option<&SECURITY_ATTRIBUTES>) -> Result<Texture> {
         let misc = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
         let mut t = Texture::create(gpu, desc, misc, None)?;
+        // Under Wine the texture is shared without security attributes. DXVK (3.0.2 up to its
+        // master of 2026-12-02, d3d11_resource.cpp, CreateSharedHandle) hands the kernel the
+        // SECURITY_ATTRIBUTES as if they were the security descriptor itself; the share fails, and
+        // DXVK falls back to one without a name, which no other process can open.
+        let sa = if under_wine() { None } else { sa };
         unsafe {
             let res: IDXGIResource1 = t.tex.cast()?;
             let handle = res
