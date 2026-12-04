@@ -98,6 +98,8 @@ pub struct Session {
     warp: crate::warp::Warp,
     /// The runtime's physics world, shown instead of the game's picture (`Mechanics::framework_view`).
     physics_view: crate::physics_view::PhysicsView,
+    /// The boxes of what nobody has a model for ([`OBJF_STAND_IN`]), over the game's picture.
+    stand_ins: crate::physics_view::PhysicsView,
     /// Frame pacing, said every ten seconds (`crate::pacing`).
     pacing: crate::pacing::Pacing,
     /// The desktop view's window (`crate::spectator`), while it's open, and its camera.
@@ -347,6 +349,7 @@ impl Session {
             comp: Compositor::new(&gpu)?,
             warp: crate::warp::Warp::new(&gpu)?,
             physics_view: crate::physics_view::PhysicsView::new(&gpu)?,
+            stand_ins: crate::physics_view::PhysicsView::new(&gpu)?,
             pacing: crate::pacing::Pacing::new(&gpu)?,
             spectator_fx: crate::spectator_fx::Stage::new(&gpu),
             physics_tris: Vec::new(),
@@ -2296,6 +2299,13 @@ impl Session {
         for (at, radius, picked) in self.rig.pocket_marks() {
             layers.bubbles.push(Bubble { at, radius, color: Vec3::new(0.25, 0.75, 1.0) * if picked { 0.9 } else { 0.22 } });
         }
+        // While a gun waits for a magazine, the pouches for the hand that fetches one: faint, bright
+        // once the hand is in one (it ticks there too), in amber, apart from the slots' blue.
+        if !framework {
+            for (at, radius, inside) in self.rig.reload_marks() {
+                layers.bubbles.push(Bubble { at, radius, color: Vec3::new(1.0, 0.7, 0.2) * if inside { 0.9 } else { 0.3 } });
+            }
+        }
 
         // The player's body goes between the game's picture and the overlays, behind the game's
         // geometry where the game gave its depth.
@@ -2365,10 +2375,23 @@ impl Session {
                 tracing::warn!("combat debug view: {e:#}");
             }
         }
+        // What nobody has a model for, as its box (none in the framework view: it has their collision).
+        self.physics_tris.clear();
+        if !framework && draw_body {
+            self.rig.stand_in_triangles(&mut self.physics_tris);
+        }
+        {
+            let map = self.map_now;
+            let tracking = self.physics_tris.iter().map(|(t, c)| (map.as_ref().map_or(*t, |m| t.map(|p| m.inv_point(p))), *c));
+            if let Err(e) = self.stand_ins.set_triangles(&self.gpu, tracking, std::iter::empty()) {
+                tracing::warn!("stand-ins: {e:#}");
+            }
+        }
         self.sculpt.prepare(&self.gpu);
         let sculpt_draw = if draw_body && !framework { self.sculpt.draw(&mut self.sculpt_parts) } else { None };
         let body = &mut self.body;
         let physics_view = &mut self.physics_view;
+        let stand_ins = &mut self.stand_ins;
         let held_objects = &mut self.held_objects;
         let reins = &mut self.reins;
         let warp = &mut self.warp;
@@ -2563,6 +2586,9 @@ impl Session {
                 }
                 if draw_body {
                     body.draw(gpu, target, eye, fov, light, if framework { None } else { depth.take() }, &held);
+                }
+                if let Err(e) = stand_ins.draw(gpu, target, eye, fov) {
+                    tracing::warn!("stand-ins: {e:#}");
                 }
                 if debug_combat && let Err(e) = physics_view.draw(gpu, target, eye, fov) {
                     tracing::warn!("combat debug view: {e:#}");

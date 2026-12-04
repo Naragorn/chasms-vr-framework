@@ -1817,6 +1817,13 @@
 #define RVR_OBJF_BREAKABLE (1 << 19)
 
 /**
+ * Nobody has a model for it, neither the game nor the runtime (a magazine an adapter describes
+ * only by its size): the runtime draws its box while it is out of a gun (in a hand, loose), so
+ * the player sees what the hand holds.
+ */
+#define RVR_OBJF_STAND_IN (1 << 20)
+
+/**
  * Seconds a let-go [`OBJF_GAME_SIMULATED`] object stays the runtime's before following the game.
  */
 #define RVR_GAME_HANDBACK 0.15

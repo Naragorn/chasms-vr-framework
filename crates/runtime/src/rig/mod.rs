@@ -867,6 +867,8 @@ pub struct Rig {
     /// frame.
     pockets: Vec<BodySlot>,
     pocket_zones: Vec<pockets::SlotZones>,
+    /// The magazine pouches' zones this frame ([`ammo_zones`]).
+    ammo_zones_now: [Zone; 2],
     /// A slot being placed by hand: the next squeeze puts it there.
     placing: Option<usize>,
     /// The slot picked in the slots' editor, while it's open.
@@ -959,6 +961,7 @@ impl Default for Rig {
             taken_seen: None,
             pockets: Vec::new(),
             pocket_zones: Vec::new(),
+            ammo_zones_now: ammo_zones(1.70, 1),
             placing: None,
             editing: None,
             holds: HashMap::new(),
@@ -2031,6 +2034,7 @@ impl Rig {
         let head_t = (v3(inp.frame.hmd.pos), q4(inp.frame.hmd.rot));
         let zones = slot_zones(inp.eye_height, dom);
         let ammo = ammo_zones(inp.eye_height, dom);
+        self.ammo_zones_now = ammo;
         // Each hand's quiver, while the other holds a bow: for a game that hands out its own things
         // from the body's slots, its arrows are in whichever slot they're kept in instead.
         let quivers = [0, 1].map(|i| self.other_bow(i).filter(|_| self.pockets.is_empty()).map(|_| zones::quiver_zones(inp.eye_height, i, s.archery.quiver)).unwrap_or_default());
@@ -2523,6 +2527,41 @@ impl Rig {
         d.action == ACTION_BREAK && d.flags & OBJF_TWO_HANDED != 0 && d.foregrip[2] > d.handle[2]
     }
 
+    /// Whether gun `wid` is loaded from the pouches: a magazine-fed gun, or one loaded round by round.
+    fn takes_magazines(&self, wid: u32) -> bool {
+        self.objects.get(&wid).is_some_and(|o| o.weapon.as_ref().is_some_and(|w| w.internal.is_none()) || o.desc.weapon_flags & WPN_LOADS_ROUNDS != 0)
+    }
+
+    /// While a hand's other hand holds a magazine-fed gun with no magazine in it, where the pouches
+    /// are for that hand (tracking space: each one's middle and reach) and whether the hand is in
+    /// one now. To be found without knowing the body's layout: the pouches are nothing but zones.
+    pub fn reload_marks(&self) -> Vec<(Vec3, f32, bool)> {
+        let Some(hands) = self.hands.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        for i in 0..2 {
+            let Some(wid) = self.other_weapon(i) else { continue };
+            let empty = self.objects[&wid].weapon.as_ref().is_some_and(|w| w.internal.is_none() && w.mag.is_none());
+            if !empty || hands[i].holding.is_some() {
+                continue;
+            }
+            let inside = hands[i].hover == Hover::Ammo(wid);
+            out.extend(self.ammo_zones_now.iter().map(|z| (self.anchor.zone_center(z), z.radius, inside)));
+        }
+        out
+    }
+
+    /// The boxes of what nobody has a model for ([`OBJF_STAND_IN`]) while it is out of a gun, as
+    /// world triangles: in a hand, flying to one, loose or stuck.
+    pub fn stand_in_triangles(&self, out: &mut Vec<([Vec3; 3], [f32; 3])>) {
+        for (id, o) in &self.objects {
+            if o.desc.flags & OBJF_STAND_IN == 0 || !matches!(o.holder, Holder::Held(_) | Holder::Pulled { .. } | Holder::Free | Holder::Stuck { .. }) {
+                continue;
+            }
+            let Some((p, q)) = self.obj_pose(*id) else { continue };
+            marker_box(p + q * v3(o.desc.center), q, v3(o.desc.half_extents), STAND_IN_COLOR, out);
+        }
+    }
+
     /// The weapon in the other hand, if any.
     fn other_weapon(&self, hand: usize) -> Option<u32> {
         let id = self.hands.as_ref()?[hand ^ 1].holding?;
@@ -3005,8 +3044,7 @@ impl Rig {
         if hover == Hover::None {
             if let Some(wid) = self.other_weapon(i) {
                 // (A magazine that stays in it takes rounds from the pouch one at a time.)
-                let o = &self.objects[&wid];
-                let wants = o.weapon.as_ref().is_some_and(|w| w.internal.is_none()) || o.desc.weapon_flags & WPN_LOADS_ROUNDS != 0;
+                let wants = self.takes_magazines(wid);
                 let in_pouch = ammo.iter().any(|z| self.anchor.contains(z, palm_t))
                     || zones.iter().enumerate().any(|(slot, z)| self.slots[slot].is_none() && self.anchor.contains(z, palm_t));
                 if wants && in_pouch {
@@ -7518,9 +7556,17 @@ pub fn look_rotation(fwd: Vec3, up: Vec3) -> Quat {
 #[cfg(test)]
 mod tests;
 
+/// A stand-in's colour: a dull gunmetal.
+const STAND_IN_COLOR: [f32; 3] = [0.34, 0.36, 0.40];
+
 /// A small cube (half size `h`) at `at`, turned by `q`, as outward triangles.
 fn marker_cube(at: Vec3, q: Quat, h: f32, color: [f32; 3], out: &mut Vec<([Vec3; 3], [f32; 3])>) {
-    let c = |x: f32, y: f32, z: f32| at + q * (Vec3::new(x, y, z) * h);
+    marker_box(at, q, Vec3::splat(h), color, out);
+}
+
+/// A box (half sizes `half`) at `at`, turned by `q`, as outward triangles.
+fn marker_box(at: Vec3, q: Quat, half: Vec3, color: [f32; 3], out: &mut Vec<([Vec3; 3], [f32; 3])>) {
+    let c = |x: f32, y: f32, z: f32| at + q * (Vec3::new(x, y, z) * half);
     // Each face: its normal axis and sign; corners wound outwards.
     for (axis, s) in [(0, 1.0f32), (0, -1.0), (1, 1.0), (1, -1.0), (2, 1.0), (2, -1.0)] {
         let p = |u: f32, v: f32| {

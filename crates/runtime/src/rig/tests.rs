@@ -789,6 +789,58 @@ fn magazines_come_from_the_chest_pouch_and_eject_into_a_waiting_hand() {
 }
 
 #[test]
+fn an_empty_gun_shows_the_pouches_and_a_magazine_without_a_model_shows_its_box() {
+    let mut s = Sim::new();
+    for d in s.table.descs.iter_mut().filter(|d| d.kind == OBJ_MAGAZINE) {
+        d.flags |= OBJF_STAND_IN;
+    }
+    s.table.seq += 1;
+    s.rig.sync(&s.table);
+    s.take_rifle();
+    let mut boxes = Vec::new();
+    s.rig.stand_in_triangles(&mut boxes);
+    assert!(s.rig.reload_marks().is_empty(), "a magazine in the gun: no pouch shown");
+    assert!(boxes.is_empty(), "the magazine in the gun is the gun's to show");
+    // Eject: the gun waits for a magazine, so the other hand is shown both pouches.
+    s.tap(1, CTRL_A);
+    s.step(5);
+    let marks = s.rig.reload_marks();
+    assert_eq!(marks.len(), 2, "the chest and the belt pouch");
+    assert!(marks.iter().all(|(_, radius, inside)| *radius > 0.05 && !inside));
+    // In the chest pouch: the mark says so.
+    s.move_hand(0, Vec3::new(-0.05, 1.38, 0.18), 30);
+    assert!(s.rig.reload_marks().iter().any(|(_, _, inside)| *inside), "the hand is in a pouch");
+    // A fresh magazine in the hand (from the template, which has no model): no pouch shown, its box.
+    // (The one thrown out came with the gun, before the template said so.)
+    s.grip(0, 1.0);
+    let mag = s.rig.held(0).expect("a magazine from the pouch");
+    assert!(s.rig.reload_marks().is_empty(), "the hand has what it came for");
+    boxes.clear();
+    s.rig.stand_in_triangles(&mut boxes);
+    assert_eq!(boxes.len(), 12, "the magazine in the hand, as one box");
+    // Seated: the gun's to show. Thrown out again: loose, its box again, and the pouches again.
+    s.set_rot(0, s.rot(RIFLE) * held_mag_rot().inverse());
+    s.move_hand(0, s.well_world() + Vec3::new(0.0, -0.25, 0.0), 30);
+    s.step(10);
+    let top = s.pos(mag) + s.rot(mag) * v3(rifle_mag().mag_well);
+    let target = s.hand_pos(0) + (s.well_world() - top);
+    s.move_hand(0, target, 15);
+    s.step(3);
+    assert_eq!(s.rig.mag_of(RIFLE), Some(mag), "magazine seated");
+    boxes.clear();
+    s.rig.stand_in_triangles(&mut boxes);
+    assert!(boxes.is_empty(), "a seated magazine has no box of its own");
+    s.grip(0, 0.0);
+    s.move_hand(0, Vec3::new(-0.3, 1.2, 0.4), 20);
+    s.tap(1, CTRL_A);
+    s.step(5);
+    boxes.clear();
+    s.rig.stand_in_triangles(&mut boxes);
+    assert_eq!(boxes.len(), 12, "the magazine thrown out, loose");
+    assert_eq!(s.rig.reload_marks().len(), 2);
+}
+
+#[test]
 fn a_shouldered_rifle_aims_from_the_shoulder() {
     let mut s = Sim::new();
     s.s.interaction.virtual_stock = true;

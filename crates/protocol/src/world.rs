@@ -532,6 +532,10 @@ pub const OBJF_SHEET: u32 = 1 << 18;
 /// ([`OS_BROKEN`]) and tells the game ([`crate::CE_BROKE`]), which makes its pieces and puts it
 /// back when it likes (a new `spawn_seq`).
 pub const OBJF_BREAKABLE: u32 = 1 << 19;
+/// Nobody has a model for it, neither the game nor the runtime (a magazine an adapter describes
+/// only by its size): the runtime draws its box while it is out of a gun (in a hand, loose), so
+/// the player sees what the hand holds.
+pub const OBJF_STAND_IN: u32 = 1 << 20;
 /// Seconds a let-go [`OBJF_GAME_SIMULATED`] object stays the runtime's before following the game.
 pub const GAME_HANDBACK: f32 = 0.15;
 
